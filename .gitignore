@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.npz
+*.bin
+*.rom
+*.dll
+*.log
+.venv/
+.env
+.ruff_cache/
+results/
+rerun/
+outputs/
+.idea/
+.vscode/

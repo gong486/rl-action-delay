@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>动作延迟实验 · Action Delay Lab</title>
+<style>
+:root{color:#173247;background:#f5f6f2;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{max-width:1120px;margin:0 auto;padding:30px 4%}
+header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+small{color:#007a74;font-weight:700;letter-spacing:2px}
+h1{font-size:clamp(24px,3vw,34px);margin:4px 0 10px}
+h2{font-size:18px;margin:0}
+button,select{border:1px solid #cddae2;border-radius:6px;color:inherit;background:white;font:inherit;padding:7px 12px;cursor:pointer}
+button:hover,button[aria-pressed=true]{color:white;background:#173247;border-color:#173247}
+nav{justify-content:flex-start;margin:12px 0 18px}
+section{background:white;padding:22px;border:1px solid #dce4e2;border-radius:12px;min-width:0}
+p,footer{font-size:14px;color:#536979;margin:8px 0}
+main{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin:16px 0}
+#options{margin:14px 0 7px;display:flex;gap:8px;flex-wrap:wrap}
+#options button{flex:1}
+#timeline{display:block;width:100%;height:32px;border-radius:4px;margin:16px 0 8px;background:#dee6ea}
+#graph{display:block;width:100%;overflow:visible}
+strong{font-size:29px;line-height:1.2}
+table{width:100%;border-collapse:collapse;text-align:right;margin:15px 0}
+td,th{border-bottom:1px solid #e1e9ec;padding:10px 2px}
+th{color:#5c6c7b;font-size:13px;font-weight:500}
+td:first-child,th:first-child{text-align:left}
+#hint{background:#eff6f3;border-radius:6px;padding:12px}
+#key{display:flex;justify-content:space-evenly;gap:6px;font-size:13px;flex-wrap:wrap}
+@media(max-width:810px){main{display:block}section{margin-bottom:12px;padding:16px}body{padding:18px 3%}button{font-size:14px}}
+</style>
+<header><div><small>ACTION DELAY LAB &nbsp; / &nbsp; MUJOCO</small><h1>动作延迟与策略回报</h1></div>
+<select id="seed" aria-label="训练种子"><option value="all">8 个训练种子的均值</option></select></header>
+<nav><button id="blocks">HalfCheetah · 固定延迟总数</button><button id="HalfCheetah">HalfCheetah · 随机延迟</button><button id="Hopper">Hopper · 随机延迟</button></nav>
+<section>
+<div class="row"><h2 id="caption"></h2><span id="count"></span></div>
+<div id="options"></div><svg id="timeline" viewBox="0 0 1000 32" preserveAspectRatio="none" aria-label="开局 94001 的执行时序"></svg>
+<p id="note"></p>
+</section>
+<main><section><h2>各策略的平均回报</h2>
+<svg id="graph" viewBox="0 0 460 280" role="img" aria-label="策略回报随延迟条件的变化"></svg>
+<div id="key"></div></section>
+<section><div class="row"><h2 id="chosen"></h2><span>20 个测试开局</span></div>
+<table><thead><tr><th>策略</th><th>平均回报</th><th>相对原策略</th></tr></thead><tbody id="table"></tbody></table>
+<div id="hint"></div></section></main>
+<footer>仅状态、速度历史和指令历史均在固定一步延迟下微调。速度历史额外读取上一时刻的关节速度，指令历史额外读取上一条发出的动作。各条件共用同一批开局。</footer>
+<script>
+const D=/*RESULTS*/{}
+const $=id=>document.getElementById(id)
+let group="blocks",index=0
+const names=["原策略","仅状态","速度历史","指令历史"]
+const methods=["base","state","velocity","memory"]
+const tabs=["blocks","HalfCheetah","Hopper"]
+const fmt=v=>v.toFixed(1),signed=v=>(v>0?"+":"")+fmt(v)
+const avg=v=>v.reduce((a,b)=>a+b)/v.length
+for(const s of D.seeds)$("seed").add(new Option("训练种子 "+s,s))
+for(const tab of tabs)$(tab).onclick=()=>{group=tab;index=group==="blocks"?0:2;render()}
+$("seed").onchange=render
+function render(){
+  const fixed=group==="blocks",seed=$("seed").value
+  const aggregate=a=>seed==="all"?avg(a):a[D.seeds.indexOf(+seed)]
+  for(const tab of tabs)$(tab).setAttribute("aria-pressed",tab===group)
+  const r=D.results[group],xs=Object.keys(r.base).map(Number),unit=fixed?" 步":"%"
+  const lines=methods.map(m=>xs.map(x=>aggregate(r[m][x])))
+  $("caption").textContent=fixed?"每个区块的长度":"每一步延迟执行的概率"
+  $("chosen").textContent=(fixed?"区块长度 ":"延迟概率 ")+xs[index]+unit
+  $("options").innerHTML=xs.map((x,i)=>'<button aria-pressed="'+(i===index)+'">'+x+unit+'</button>').join("")
+  Array.from($("options").children).forEach((b,i)=>b.onclick=()=>{index=i;render()})
+  const mask=D.masks[fixed?"blocks":"jitter"][xs[index]]
+  const switches=mask.slice(1).filter((x,i)=>x!==mask[i]).length
+  $("count").textContent=mask.reduce((a,b)=>a+b)+" / 1,000 步延迟　"+switches+" 次切换"
+  $("timeline").innerHTML='<path fill="#007a74" d="'+mask.map((v,i)=>v?'M'+i+' 0h1v32h-1Z':'').join('')+'"/>'
+  $("note").textContent="开局 94001 的预设序列 · 绿色执行上一条指令，灰色执行当前指令。"+(group==="Hopper"?"若提前终止，只使用前面的部分。":"")
+  const low=Math.min(0,Math.floor(Math.min(...lines.flat())/500)*500)
+  const high=Math.ceil(Math.max(...lines.flat())/500)*500
+  const X=i=>54+94*i,Y=n=>243-220*(n-low)/(high-low)
+  let svg='<rect x="'+(X(index)-11)+'" y="14" width="22" height="230" rx="6" fill="#eef4f4"/>'
+  for(let i=0;i<=4;i++){
+    const v=low+(high-low)*i/4
+    svg+='<path stroke="#dfe6ec" d="M49 '+Y(v)+'h399"/><text x="40" y="'+(Y(v)+4)+'" text-anchor="end">'+v.toFixed(0)+'</text>'
+  }
+  xs.forEach((x,i)=>svg+='<text x="'+X(i)+'" y="268" text-anchor="middle">'+x+unit+'</text>')
+  lines.forEach((line,j)=>{
+    const points=line.map((v,i)=>X(i)+','+Y(v)).join(" ")
+    svg+='<polyline fill="none" stroke="'+D.colors[j]+'" stroke-width="2.3" points="'+points+'"/>'
+    line.forEach((v,i)=>svg+='<circle cx="'+X(i)+'" cy="'+Y(v)+'" r="'+(i===index?5:3)+'" fill="'+D.colors[j]+'"><title>'+names[j]+' '+fmt(v)+'</title></circle>')
+  })
+  $("graph").innerHTML='<g font-size="12" fill="#54687c">'+svg+'</g>'
+  $("key").innerHTML=names.map((n,i)=>'<span style="color:'+D.colors[i]+'">● '+n+'</span>').join("")
+  $("table").innerHTML=lines.map((a,i)=>'<tr><td style="color:'+D.colors[i]+'">'+names[i]+'</td><td>'+fmt(a[index])+'</td><td>'+(i?signed(a[index]-lines[0][index]):"—")+'</td></tr>').join("")
+  const diff=fixed?lines[1][4]-lines[1][0]:lines[3][index]-lines[1][index]
+  $("hint").innerHTML='<strong>'+signed(diff)+'</strong><br>'+(fixed?"仅状态策略的回报差 · 500 步区块减去 1 步区块":"当前延迟概率下的回报差 · 指令历史减去仅状态")
+}
+render()
+</script>
+</html>
