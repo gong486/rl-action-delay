@@ -1,113 +1,68 @@
-# Action Delay Lab · 强化学习中的动作延迟与策略适应
+# Action Delay Lab | Reinforcement Learning Under Latency
 
-## 项目介绍
+A Pong policy won **30 out of 30 games**. With a one-step delay between choosing and executing each action, it lost **all 30** from the same starts.
 
-这个项目最初的目标是训练几个能自己打球、出拳和跑跳的智能体，看看给它们什么样的奖励，才能让它们学到我想要的动作。
+Action Delay Lab studies how policies adapt to late commands in Atari and MuJoCo. Its central experiment holds the number of delayed steps fixed and changes when they occur. In HalfCheetah, grouping the delays together more than doubled the mean return of a fine-tuned state-only policy.
 
-在 Atari 的 Pong 和 Boxing 里，智能体读到球与球拍或两名拳手的相对位置，从一张表里选出下一步动作。到了 MuJoCo 的 HalfCheetah 和 Hopper，动作变成了施加在各个关节上的力矩。前两个任务用 SARSA(λ) 学习，后两个用增广随机搜索（ARS）训练线性策略。把它们放在一起，刚好可以观察同一个问题在离散动作和连续控制中会有什么不同。
+[Interactive report](docs/explorer.html) · [Per-seed results](docs/seeds.csv) · [Paired differences](docs/paired.csv) · [Training protocol](docs/protocol.md)
 
-真正改变项目方向的是一次 Pong 测试。最后一个版本的球拍策略训练了三次，每次各测十局，合起来 **30 局全胜**。只把动作推迟一步执行，用同样的开局再测，**30 局全输**。
+![Five schedules with 500 delayed steps each and the corresponding returns for four HalfCheetah policies](docs/timing.png)
 
-从那以后，我开始关心动作选好之后，到真正执行之前的那段时间。现在可以给训练好的策略加上固定或随机延迟，换掉它能看到的历史信息，再把同一批开局逐局对齐。想先看看延迟是怎么影响动作的，可以打开下面的交互报告，切换「1 步」和「500 步」，留意绿色条纹和右侧分数的变化。
+## Same delay count, different behavior
 
-[离线交互报告](docs/explorer.html) · [逐种子结果](docs/seeds.csv) · [配对差值](docs/paired.csv) · [完整实验说明](docs/protocol.md)
+Suppose a policy issues commands A, B, C, and D. On a delayed step the simulator reads the previous command. Switching back and forth can repeat one command and skip another.
 
-## 项目历程
+| Step | 1 | 2 | 3 | 4 |
+| --- | :---: | :---: | :---: | :---: |
+| Issued | A | B | C | D |
+| Read from | Current | Previous | Previous | Current |
+| Executed | **A** | **A** | B | D |
 
-### 球拍离球越近，得分就越高吗
+For a state-only HalfCheetah policy, an even mix of fully delayed and fully immediate episodes gives an expected return of 2,505.8. Sampling a delay independently at every step with probability 0.5 produced just 1,111.2. One possible explanation was variation in the number of delayed actions per episode.
 
-打 Pong 时，球还没碰到球拍，玩家往往已经来回调整好几次了。可在游戏里，只有一分打完，智能体才知道刚才那一串动作的结果。最早的想法是，能不能在球飞过来的途中就给它一点反馈？
+To control for that, each 1,000-step episode was divided into equal blocks. A random half of the blocks used delayed execution, keeping **exactly 500 delayed steps** in every episode. Each cell below averages 20 starts for each of eight training seeds.
 
-第一版给球拍和球之间的高度差加了惩罚，距离越远，扣分越多。保留原来的状态和动作，只改训练奖励，Pong 的平均净得分从 −14.63 变成了 +1.67。顺着这个思路，也给 Boxing 里的拳手加了距离惩罚。结果从 57.5 分变成 57.0 分。仔细想想，往前站一步，自己更容易打到对方，对方也更容易打到自己。
+| Block length | Mean switches | Original | State only | Velocity history | Command history |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 495.35 | 993.6 | 1,141.5 | 1,341.2 | **1,531.1** |
+| 10 | 49.05 | 1,448.8 | 1,958.8 | 2,177.2 | 2,117.3 |
+| 50 | 9.55 | 1,618.8 | 2,218.9 | 2,270.2 | 2,333.9 |
+| 100 | 4.80 | 1,705.1 | 2,389.7 | 2,407.5 | 2,402.3 |
+| 500 | 1.00 | 1,833.1 | **2,451.6** | 2,507.1 | 2,459.6 |
 
-再回到 Pong，球拍差一点就要对准球的时候，还要不要继续往下移？如果球拍已经在往下走，再追一步反而可能过头。于是把球和球拍上一拍的位移也算了进去，试着用一个数估计接下来还差多少。最后的 `center` 版本只用了 14 行状态，连同奖励和折扣率一起调整后，平均每局能赢 10.33 分。
+All four policies scored higher with 500-step blocks than with single-step blocks on every training seed. The advantage of command history over state alone shrank from about 390 points to eight. Hopper can terminate early after a fall, so it only participated in the independent-delay test. At 50% delay probability, its state-only return was 3,159.8.
 
-### 从两行不同的动作到 30 局全输
+## From reward shaping to delayed control
 
-这张小表有个好处，能把不同训练得到的策略摊开来逐行看。三个种子各训练出一张表，其中 12 行选的动作完全一样。剩下两行，一行对应球的纵坐标为零，另一行恰好是球拍离目标只差一点的位置。
+The original Atari experiments used tabular SARSA(λ). Penalizing the distance between the ball and paddle lifted the mean Pong score from −14.63 to +1.67. A similar adjustment in Boxing moved the score from 57.5 to 57.0. Getting closer puts both fighters within reach.
 
-我把这两行的动作交叉互换，其余 12 行原封不动，又找了 20 个新开局。第一处保持静止，第二处从「继续下移」换成「停住」，平均净得分就从 7.00 涨到了 13.75。第一处也改成下移后，同样的调整仍然让分数从 8.35 涨到了 12.75。[这 80 局的记录](data/pong-actions.csv) 保留了每次开局的结果。
+Pong became more interesting once the state included recent movement. The final `center` policy needed only 14 rows. Three training runs agreed on 12 of them. Swapping the two disputed actions across 20 fresh starts revealed how much the timing of a stop mattered. In one comparison, changing “move down” to “stay” near the target raised the score from 7.00 to 13.75. The [80-game record](data/pong-actions.csv) contains all four combinations.
 
-这就引出了另一个问题。如果策略选对了，球拍却晚了一拍才停呢？
+A one-command queue then introduced a single step of latency. The first step executes a neutral action, and subsequent steps execute the preceding command. The same intervention also reduced returns for linear policies trained with Augmented Random Search (ARS) in MuJoCo.
 
-测试时在策略和模拟器之间加了一个只能存一条指令的队列，开局先不动，之后每一步执行上一次选好的动作。Pong 这回平均输了 19.10 分。把同样的改动放到另外三个环境里，也都出现了掉分，只是幅度各不相同。
-
-| 环境 | 按验证集选出的配置 | 即时执行 | 固定晚一步 |
-|:---|:---|---:|---:|
-| Pong | center | 10.33 | −19.10 |
+| Environment | Validation-selected policy | Immediate | One-step delay |
+| --- | --- | ---: | ---: |
+| Pong | center | +10.33 | −19.10 |
 | Boxing | dense | 57.00 | 12.00 |
 | HalfCheetah | paired | 3,424.01 | 1,043.94 |
 | Hopper | speed | 3,369.95 | 2,662.25 |
 
-这张表用的是最初的 3 个训练种子，每个种子测 10 个开局，所有分数都按环境原始奖励计算。后面的连续控制实验把训练种子扩到 8 个，换了 20 个开局，均值会有所不同。
+These scores use the original environment rewards, three training seeds, and ten matched starts per seed. The expanded experiments below use eight seeds and a different set of 20 starts.
 
-### 固定延迟下的策略微调与历史信息
+## Does the policy use command history?
 
-后面的实验集中在 HalfCheetah 和 Hopper 上。它们的策略都是一张小小的权重矩阵，给输入多加几列就能试新的想法。比如 Hopper 正准备落地，上一拍发出的关节指令还在队列里。只看眼下的姿态，能看出它接下来会怎么落地吗？把那条指令也告诉策略，似乎更有把握。
+Adding the previous command also adds 36 trainable parameters in HalfCheetah. A second history policy uses the previous joint velocities with the same parameter count. Within each seed, all variants start from shared base weights, train for 20 rounds under fixed delay, and use matched validation starts.
 
-最初比较的是两种微调方式，一组只看**当前状态**，另一组还能看到**上一条指令**。做到这里有个麻烦，给 HalfCheetah 加入指令的同时，模型也多了 36 个可训练参数。即使得分提高，怎么知道是哪一项起了作用？
-
-为此又训练了一组参数量相同的策略，把上一条指令换成上一拍的**关节速度**。同时补上五个训练种子。每个种子下，三组都从相同的基础权重出发，在固定延迟下微调 20 轮，用相同的验证开局选模型。
-
-| 固定晚一步 | 原策略 | 仅状态 | 速度历史 | 指令历史 |
-|:---|---:|---:|---:|---:|
+| One-step delay | Original | State only | Velocity history | Command history |
+| --- | ---: | ---: | ---: | ---: |
 | HalfCheetah | 770.1 | **2,281.0** | 2,191.4 | 2,184.2 |
 | Hopper | 1,518.0 | **3,293.7** | 3,238.9 | 3,277.0 |
 
-结果有点出乎意料。单靠当前观测重新调整参数，两项任务的 8 个种子就都比各自的原策略得分高。加入指令历史后，平均分反倒分别低了 96.8 和 16.6 分。
+The state-only model achieved the highest mean in both tasks. Yet zeroing the history weights of an already trained command-history policy reduced HalfCheetah return on seven of eight seeds, with a mean loss of 144.6 points. A policy can learn to rely on a signal even when another policy trained without it scores higher.
 
-那策略到底有没有用上这条指令？在已经学好的指令历史策略里，把负责读取历史的那几列权重置零，其他参数保持不动。HalfCheetah 有 7 个种子的回报下降，平均损失 144.6 分。**一套策略已经学会依赖某条信息，和分别微调后哪种输入方式更占优，是两个问题。** 这也是整个实验里最容易混淆的一组对照。
+## Reproduce the report
 
-## 延迟的时间分布
-
-早期分析里有一条很方便的估算式。如果一半回合全程即时执行，另一半全程延迟一步，那么仅状态策略在 HalfCheetah 上的预期回报就是两端的均值，约 **2,505.8 分**。把这句话里的「一半回合」换成「每一步有一半概率」，实测却只有 **1,111.2 分**。
-
-看一小段动作序列就能理解两种设置的差别。假设策略依次发出 A、B、C、D 四条指令。
-
-| 时刻 | 1 | 2 | 3 | 4 |
-|:---|:---:|:---:|:---:|:---:|
-| 发出的指令 | A | B | C | D |
-| 本步读取 | 当前 | 上一步 | 上一步 | 当前 |
-| 实际执行 | A | A | B | D |
-
-从即时切到延迟，A 连续执行了两次。再切回来，C 被跳过了。前面那条估算式没有考虑到这些切换。
-
-这里还差一步。每一步抛一次硬币，1,000 步里未必恰好有 500 次延迟。最后一轮干脆把延迟次数定死，再把整局切成等长的块，随机抽一半整块延迟。区块长 1 步时，500 次延迟散在整局里。区块长 500 步时，前后半局只切换一次。
-
-![左图展示相同开局下五种延迟排列，右图是四种策略在各排列下的平均回报](docs/timing.png)
-
-左图每一行都是一局，深绿色表示执行上一条指令。右图的每个点来自 8 个训练种子，每个种子测 20 个开局。图中横轴按实验条件等距排列。
-
-| 区块长度 | 平均切换次数 | 原策略 | 仅状态 | 速度历史 | 指令历史 |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 495.35 | 993.6 | 1,141.5 | 1,341.2 | 1,531.1 |
-| 10 | 49.05 | 1,448.8 | 1,958.8 | 2,177.2 | 2,117.3 |
-| 50 | 9.55 | 1,618.8 | 2,218.9 | 2,270.2 | 2,333.9 |
-| 100 | 4.80 | 1,705.1 | 2,389.7 | 2,407.5 | 2,402.3 |
-| 500 | 1.00 | 1,833.1 | 2,451.6 | 2,507.1 | 2,459.6 |
-
-比较首尾两行，四种策略在各自的八个训练种子上，都是延迟集中时得分更高。中间几列还有个有意思的变化。逐步打散时，指令历史比仅状态高了约 390 分。等到整局只切换一次，两者就只差 8 分了。
-
-Hopper 摔倒后会提前结束，没法保证每局都凑齐 500 步延迟，所以它只参加了前面的逐步随机测试。在 50% 延迟概率下，仅状态策略仍有 3,159.8 分。
-
-回头再看 Pong 里那两行有分歧的动作，我现在更想知道的是，球拍决定停住的那一拍，模拟器究竟执行了哪条指令。如果把整局的指令和实际动作都记下来，就能把丢分前的几步单独放慢看。现在留下的逐局分数，还看不到这一层。
-
-## 个人工作与代码结构
-
-从策略训练、动作延迟模拟到配对实验和交互报告，都是我独立完成的。训练和评估用到了 Gymnasium、ALE 和 MuJoCo。Atari 的 RAM 位置索引参考了 OCAtari 的 [Pong](https://github.com/k4ntz/OC_Atari/blob/master/ocatari/ram/pong.py) 与 [Boxing](https://github.com/k4ntz/OC_Atari/blob/master/ocatari/ram/boxing.py) 实现。
-
-| 文件 | 主要内容 |
-|:---|:---|
-| [atari.py](atari.py) · [ars.py](ars.py) | 离散状态编码、奖励设计、SARSA(λ) 和线性策略的正负扰动搜索 |
-| [run.py](run.py) · [train_extra.py](train_extra.py) | 四个环境的训练与评估入口，追加五个连续控制训练种子 |
-| [expanded.py](expanded.py) · [masking.py](masking.py) | 统一的延迟执行循环、三组微调，以及冻结策略后屏蔽历史输入的对照 |
-| [jitter.py](jitter.py) · [blocks.py](blocks.py) | 逐步随机延迟、固定延迟总数的分块实验 |
-| [verify.py](verify.py) · [analysis.py](analysis.py) | 检查验证选模与奖励分解，按训练种子配对，计算逐一移除种子后的结果 |
-| [report.py](report.py) · [viewer.html](viewer.html) | 生成对比图和单文件交互报告 |
-
-## 复现方式
-
-直接下载 [explorer.html](docs/explorer.html) 后用浏览器打开即可。页面中可以逐个查看训练种子，也可以对照不同延迟安排下的动作序列。离线复算只需要 NumPy 和 Matplotlib。
+Download [explorer.html](docs/explorer.html) and open it locally. Compare block lengths **1** and **500** to see how the timing changes. To regenerate the report from the bundled episode statistics and validation records, run the following from the repository root.
 
 ```bash
 python -m pip install numpy==2.2.6 matplotlib==3.10.6
@@ -115,4 +70,19 @@ python report.py
 python -m unittest discover -s tests -v
 ```
 
-生成的表格、图片和网页位于 `outputs/`。仓库保留逐局统计和选模记录，模型参数、游戏文件和模拟器依赖不随仓库发布。[训练命令与实验协议](docs/protocol.md)列出了从零训练、复测和生成新报告的步骤。
+Tables, figures, and the standalone page are written to `outputs/`. For training and rollouts, the [experiment protocol](docs/protocol.md) lists simulator dependencies and commands. The repository excludes game files and policy weights.
+
+## Implementation
+
+The project implements policy learning, delayed execution, matched evaluation, and the report on top of Gymnasium, ALE, and MuJoCo. Atari RAM offsets follow the OCAtari implementations for [Pong](https://github.com/k4ntz/OC_Atari/blob/master/ocatari/ram/pong.py) and [Boxing](https://github.com/k4ntz/OC_Atari/blob/master/ocatari/ram/boxing.py).
+
+| Files | Purpose |
+| --- | --- |
+| [atari.py](atari.py) · [ars.py](ars.py) | Encode discrete states, shape rewards, and train tabular or linear policies. |
+| [run.py](run.py) · [train_extra.py](train_extra.py) | Train and evaluate the four tasks and extend the continuous-control seed set. |
+| [expanded.py](expanded.py) · [masking.py](masking.py) | Fine-tune observation variants and mask history after training. |
+| [jitter.py](jitter.py) · [blocks.py](blocks.py) | Generate random delays and fixed-count schedules. |
+| [verify.py](verify.py) · [analysis.py](analysis.py) | Check validation selection, pair seeds, and repeat comparisons leaving out one seed at a time. |
+| [report.py](report.py) · [viewer.html](viewer.html) | Render the figures and self-contained explorer. |
+
+A remaining question goes back to Pong. Which command actually ran just before the paddle missed? The archived game scores cannot resolve individual actions. Answering that would require logging issued and executed commands together.
